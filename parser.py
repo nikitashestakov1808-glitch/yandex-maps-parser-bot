@@ -11,17 +11,22 @@ from bs4 import BeautifulSoup
 
 from config import MAX_DELAY, MIN_DELAY, PROXY_URL, REQUEST_TIMEOUT
 
-BASE_HEADERS = {
-    "User-Agent": (
+USER_AGENTS = [
+    (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/130.0.0.0 Safari/537.36"
     ),
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
-    "Connection": "keep-alive",
-    "Upgrade-Insecure-Requests": "1",
-}
+    (
+        "Mozilla/5.0 (X11; Linux x86_64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/129.0.0.0 Safari/537.36"
+    ),
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) "
+        "Gecko/20100101 Firefox/131.0"
+    ),
+]
 
 SOCIAL_DOMAINS = (
     "vk.com",
@@ -56,9 +61,16 @@ JUNK_NAMES = {
     "ещё",
     "еще",
     "все",
+    "подробнее",
+    "открыть",
 }
 
-CITY_SUBQUERIES: dict[str, list[str]] = {
+SUBSECTION_SUFFIXES = re.compile(
+    r"/(?:reviews|gallery|prices|price|news|posts|articles|features|map|directions)/?$",
+    flags=re.I,
+)
+
+CITY_DISTRICTS: dict[str, list[str]] = {
     "пермь": [
         "Дзержинский район",
         "Индустриальный район",
@@ -91,7 +103,130 @@ CITY_SUBQUERIES: dict[str, list[str]] = {
         "Приморский район",
         "Фрунзенский район",
     ],
+    "екатеринбург": [
+        "Верх-Исетский район",
+        "Железнодорожный район",
+        "Кировский район",
+        "Ленинский район",
+        "Октябрьский район",
+        "Орджоникидзевский район",
+        "Чкаловский район",
+    ],
+    "новосибирск": [
+        "Дзержинский район",
+        "Железнодорожный район",
+        "Заельцовский район",
+        "Калининский район",
+        "Кировский район",
+        "Ленинский район",
+        "Октябрьский район",
+        "Первомайский район",
+        "Советский район",
+        "Центральный район",
+    ],
+    "казань": [
+        "Авиастроительный район",
+        "Вахитовский район",
+        "Кировский район",
+        "Московский район",
+        "Ново-Савиновский район",
+        "Приволжский район",
+        "Советский район",
+    ],
+    "нижний новгород": [
+        "Автозаводский район",
+        "Канавинский район",
+        "Ленинский район",
+        "Московский район",
+        "Нижегородский район",
+        "Приокский район",
+        "Советский район",
+        "Сормовский район",
+    ],
+    "челябинск": [
+        "Калининский район",
+        "Курчатовский район",
+        "Ленинский район",
+        "Металлургический район",
+        "Советский район",
+        "Тракторозаводский район",
+        "Центральный район",
+    ],
+    "самара": [
+        "Железнодорожный район",
+        "Кировский район",
+        "Красноглинский район",
+        "Куйбышевский район",
+        "Ленинский район",
+        "Октябрьский район",
+        "Промышленный район",
+        "Самарский район",
+        "Советский район",
+    ],
+    "уфа": [
+        "Дёмский район",
+        "Калининский район",
+        "Кировский район",
+        "Ленинский район",
+        "Октябрьский район",
+        "Орджоникидзевский район",
+        "Советский район",
+    ],
+    "ростов-на-дону": [
+        "Ворошиловский район",
+        "Железнодорожный район",
+        "Кировский район",
+        "Ленинский район",
+        "Октябрьский район",
+        "Первомайский район",
+        "Пролетарский район",
+        "Советский район",
+    ],
+    "краснодар": [
+        "Западный округ",
+        "Карасунский округ",
+        "Прикубанский округ",
+        "Центральный округ",
+    ],
+    "омск": [
+        "Кировский округ",
+        "Ленинский округ",
+        "Октябрьский округ",
+        "Советский округ",
+        "Центральный округ",
+    ],
+    "воронеж": [
+        "Железнодорожный район",
+        "Коминтерновский район",
+        "Левобережный район",
+        "Ленинский район",
+        "Советский район",
+        "Центральный район",
+    ],
+    "волгоград": [
+        "Ворошиловский район",
+        "Дзержинский район",
+        "Кировский район",
+        "Красноармейский район",
+        "Краснооктябрьский район",
+        "Советский район",
+        "Тракторозаводский район",
+        "Центральный район",
+    ],
 }
+
+# Лимит точечных заходов в карточки организаций на один город (чтобы беречь время и не ловить капчу)
+MAX_CARD_ENRICH_PER_CITY: int = 15
+
+
+def _build_headers() -> dict[str, str]:
+    return {
+        "User-Agent": random.choice(USER_AGENTS),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Connection": "keep-alive",
+        "Upgrade-Insecure-Requests": "1",
+    }
 
 
 def _clean_text(value: Any) -> str:
@@ -99,6 +234,29 @@ def _clean_text(value: Any) -> str:
         return ""
     text = html.unescape(str(value))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _normalize_card_url(raw_url: str) -> tuple[str, str]:
+    if not raw_url or raw_url == "—":
+        return "—", ""
+    clean = urljoin("https://yandex.ru", raw_url.split("?")[0].split("#")[0])
+    clean = SUBSECTION_SUFFIXES.sub("/", clean)
+    clean = re.sub(r"/+$", "/", clean)
+    m = re.search(r"/maps/org/(?:[^/]+/)?(\d+)", clean)
+    oid = m.group(1) if m else ""
+    if oid:
+        clean = f"https://yandex.ru/maps/org/{oid}/"
+    return clean, oid
+
+
+def _make_dedup_key(row: dict[str, str]) -> str:
+    _, oid = _normalize_card_url(row.get("card_url", ""))
+    if oid:
+        return f"oid:{oid}"
+    name = _clean_text(row.get("name", "")).lower()
+    addr = _clean_text(row.get("address", "")).lower()
+    phone = re.sub(r"\D+", "", row.get("phone", ""))
+    return f"fallback:{name}|{addr}|{phone}"
 
 
 def _is_junk_name(name: str) -> bool:
@@ -220,11 +378,12 @@ def _parse_json_card(card: dict[str, Any], city: str) -> dict[str, str] | None:
     socials = _extract_socials_and_messengers(links, [blob])
 
     oid = _clean_text(card.get("id") or card.get("oid") or "")
-    card_url = f"https://yandex.ru/maps/org/{oid}/" if oid else "—"
+    raw_card_url = f"https://yandex.ru/maps/org/{oid}/" if oid else "—"
     for l in links:
         if "yandex.ru/maps/org" in l or "yandex.com/maps/org" in l:
-            card_url = l
+            raw_card_url = l
             break
+    card_url, _ = _normalize_card_url(raw_card_url)
 
     return {
         "name": name,
@@ -243,34 +402,33 @@ def _parse_json_card(card: dict[str, Any], city: str) -> dict[str, str] | None:
 def _parse_html_fallback(html_text: str, city: str) -> list[dict[str, str]]:
     soup = BeautifulSoup(html_text, "html.parser")
     rows: list[dict[str, str]] = []
-    seen_urls: set[str] = set()
+    seen_keys: set[str] = set()
 
     for a_tag in soup.find_all("a", href=True):
         href = a_tag["href"]
         if "/maps/org/" not in href:
             continue
-        full_url = urljoin("https://yandex.ru", href.split("?")[0])
-        if full_url in seen_urls:
+
+        card_url, oid = _normalize_card_url(href)
+        dedup_key = f"oid:{oid}" if oid else f"url:{card_url}"
+        if dedup_key in seen_keys:
             continue
 
         raw_name = _clean_text(a_tag.get_text(" ", strip=True))
         name = raw_name
 
         if _is_junk_name(name):
-            m = re.search(r"/maps/org/([^/]+)/\d+", full_url)
+            m = re.search(r"/maps/org/([^/]+)/\d+", urljoin("https://yandex.ru", href))
             if m:
                 slug_name = _clean_text(m.group(1).replace("_", " ").replace("-", " "))
-                if not _is_junk_name(slug_name):
-                    name = slug_name
-                else:
-                    name = ""
+                name = slug_name if not _is_junk_name(slug_name) else ""
             else:
                 name = ""
 
         if not name:
             continue
 
-        seen_urls.add(full_url)
+        seen_keys.add(dedup_key)
 
         parent = a_tag.find_parent(["li", "div", "article"])
         parent_text = _clean_text(parent.get_text(" ", strip=True)) if parent else name
@@ -298,7 +456,7 @@ def _parse_html_fallback(html_text: str, city: str) -> list[dict[str, str]]:
                 "website": "—",
                 "site_status": "Нет сайта",
                 "phone": phones,
-                "card_url": full_url,
+                "card_url": card_url,
                 "socials": socials,
             }
         )
@@ -310,28 +468,88 @@ class YandexMapsParser:
     def __init__(self, proxy: str | None = PROXY_URL):
         self.proxy = proxy
 
-    async def _fetch_single_search(
-        self, session: aiohttp.ClientSession, search_text: str, city: str
-    ) -> list[dict[str, str]]:
-        url = f"https://yandex.ru/maps/?text={quote(search_text)}&lang=ru"
-
+    async def _get_html(self, session: aiohttp.ClientSession, url: str) -> str | None:
         try:
-            async with session.get(url, headers=BASE_HEADERS, proxy=self.proxy, timeout=REQUEST_TIMEOUT) as resp:
+            async with session.get(url, headers=_build_headers(), proxy=self.proxy, timeout=REQUEST_TIMEOUT) as resp:
                 if resp.status in (403, 429, 999):
                     raise RuntimeError(f"CAPTCHA_OR_BLOCK_{resp.status}")
                 if resp.status != 200:
-                    return []
+                    return None
                 body = await resp.text()
         except asyncio.TimeoutError:
-            return []
+            return None
         except RuntimeError:
             raise
         except Exception:
-            return []
+            return None
 
         low_head = body[:1500].lower()
         if "showcaptcha" in low_head or "вы не робот" in low_head or "captcha" in low_head:
             raise RuntimeError("CAPTCHA_DETECTED")
+        return body
+
+    async def _enrich_card_row(self, session: aiohttp.ClientSession, row: dict[str, str]) -> dict[str, str]:
+        card_url = row.get("card_url", "—")
+        if not card_url or card_url == "—":
+            return row
+
+        # Заходим в карточку только если не хватает телефона/сайта/соцсетей/адреса
+        needs_details = (
+            row.get("phone") == "—"
+            or row.get("website") == "—"
+            or row.get("socials") == "—"
+            or row.get("address") == "—"
+        )
+        if not needs_details:
+            return row
+
+        body = await self._get_html(session, card_url)
+        if not body:
+            return row
+
+        soup = BeautifulSoup(body, "html.parser")
+        all_links: list[str] = []
+        for a in soup.find_all("a", href=True):
+            href = a["href"].strip()
+            if href.startswith(("http://", "https://")):
+                all_links.append(href)
+
+        text_blob = _clean_text(soup.get_text(" ", strip=True))
+
+        if row.get("phone") == "—":
+            phones = _extract_phones(text_blob)
+            if phones != "—":
+                row["phone"] = phones
+
+        if row.get("website") == "—":
+            site = _pick_website(all_links)
+            if site != "—":
+                row["website"] = site
+                row["site_status"] = "Есть сайт"
+
+        if row.get("socials") == "—":
+            socials = _extract_socials_and_messengers(all_links, [text_blob])
+            if socials != "—":
+                row["socials"] = socials
+
+        if row.get("address") == "—":
+            addr_m = re.search(
+                r"(?:ул\.|улица|пр-т|проспект|ш\.|шоссе|пер\.|переулок|бульвар|наб\.)[^,.;\n]{3,60}",
+                text_blob,
+                flags=re.I,
+            )
+            if addr_m:
+                row["address"] = _clean_text(addr_m.group(0))
+
+        return row
+
+    async def _fetch_single_search(
+        self, session: aiohttp.ClientSession, search_text: str, city: str
+    ) -> list[dict[str, str]]:
+        url = f"https://yandex.ru/maps/?text={quote(search_text)}&lang=ru"
+        body = await self._get_html(session, url)
+        if not body:
+            return []
 
         rows: list[dict[str, str]] = []
         for m in re.finditer(r"\{[^{}]{80,}\}", body):
@@ -351,26 +569,47 @@ class YandexMapsParser:
 
         html_rows = _parse_html_fallback(body, city)
         for h_row in html_rows:
-            exists = any(
-                r["card_url"] != "—" and r["card_url"] == h_row["card_url"]
-                for r in rows
-            )
-            if not exists:
+            h_key = _make_dedup_key(h_row)
+            if not any(_make_dedup_key(r) == h_key for r in rows):
                 rows.append(h_row)
 
         return rows
 
-    async def fetch_city_query(self, session: aiohttp.ClientSession, query: str, city: str) -> list[dict[str, str]]:
-        base_search = f"{query} {city}".strip()
-        combined: list[dict[str, str]] = await self._fetch_single_search(session, base_search, city)
+    async def fetch_city_query(
+        self, session: aiohttp.ClientSession, query: str, city: str
+    ) -> list[dict[str, str]]:
+        city_rows: list[dict[str, str]] = []
+        seen_local: set[str] = set()
 
-        sub_parts = CITY_SUBQUERIES.get(city.strip().lower(), [])
-        for part in sub_parts:
+        def add_items(items: list[dict[str, str]]) -> None:
+            for item in items:
+                k = _make_dedup_key(item)
+                if k not in seen_local:
+                    seen_local.add(k)
+                    city_rows.append(item)
+
+        # 1. Базовый поиск по городу
+        add_items(await self._fetch_single_search(session, f"{query} {city}".strip(), city))
+
+        # 2. Проход по районам/округам города (если заданы)
+        districts = CITY_DISTRICTS.get(city.strip().lower(), [])
+        for district in districts:
             await asyncio.sleep(random.uniform(MIN_DELAY, MAX_DELAY))
-            sub_rows = await self._fetch_single_search(session, f"{query} {city} {part}".strip(), city)
-            combined.extend(sub_rows)
+            add_items(await self._fetch_single_search(session, f"{query} {city} {district}".strip(), city))
 
-        return combined
+        # 3. Точечный добор деталей по карточкам с неполными данными
+        enriched_count = 0
+        for idx, r in enumerate(city_rows):
+            if enriched_count >= MAX_CARD_ENRICH_PER_CITY:
+                break
+            if r.get("card_url", "—") != "—" and (
+                r.get("phone") == "—" or r.get("website") == "—" or r.get("socials") == "—"
+            ):
+                await asyncio.sleep(random.uniform(MIN_DELAY, MAX_DELAY))
+                city_rows[idx] = await self._enrich_card_row(session, r)
+                enriched_count += 1
+
+        return city_rows
 
     async def run_cities(
         self,
@@ -381,10 +620,7 @@ class YandexMapsParser:
         on_progress,
         stop_event: asyncio.Event,
     ) -> tuple[list[dict[str, str]], int, str | None]:
-        seen_keys: set[str] = {
-            f"{r.get('name', '').lower()}|{r.get('card_url', '').lower()}|{r.get('phone', '').lower()}"
-            for r in existing_rows
-        }
+        seen_keys: set[str] = {_make_dedup_key(r) for r in existing_rows}
         all_rows = list(existing_rows)
         error_reason: str | None = None
         last_idx = start_index
@@ -404,11 +640,7 @@ class YandexMapsParser:
                     break
 
                 for item in found:
-                    dedup_key = (
-                        f"{item['name'].lower()}|"
-                        f"{item['card_url'].lower()}|"
-                        f"{item['phone'].lower()}"
-                    )
+                    dedup_key = _make_dedup_key(item)
                     if dedup_key not in seen_keys:
                         seen_keys.add(dedup_key)
                         all_rows.append(item)
