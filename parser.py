@@ -42,12 +42,76 @@ SOCIAL_DOMAINS = (
     "max.ru",
 )
 
+JUNK_NAMES = {
+    "фото",
+    "цены",
+    "отзывы",
+    "особенности",
+    "новости",
+    "на карте",
+    "маршрут",
+    "позвонить",
+    "сайт",
+    "поделиться",
+    "ещё",
+    "еще",
+    "все",
+}
+
+CITY_SUBQUERIES: dict[str, list[str]] = {
+    "пермь": [
+        "Дзержинский район",
+        "Индустриальный район",
+        "Мотовилихинский район",
+        "Свердловский район",
+        "Кировский район",
+        "Орджоникидзевский район",
+        "Ленинский район",
+    ],
+    "москва": [
+        "ЦАО",
+        "САО",
+        "СВАО",
+        "ВАО",
+        "ЮВАО",
+        "ЮАО",
+        "ЮЗАО",
+        "ЗАО",
+        "СЗАО",
+    ],
+    "санкт-петербург": [
+        "Центральный район",
+        "Адмиралтейский район",
+        "Василеостровский район",
+        "Выборгский район",
+        "Калининский район",
+        "Кировский район",
+        "Московский район",
+        "Невский район",
+        "Приморский район",
+        "Фрунзенский район",
+    ],
+}
+
 
 def _clean_text(value: Any) -> str:
     if value is None:
         return ""
     text = html.unescape(str(value))
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _is_junk_name(name: str) -> bool:
+    low = _clean_text(name).lower()
+    if not low or len(low) < 2:
+        return True
+    if low in JUNK_NAMES:
+        return True
+    if low.startswith("рейтинг ") or "оценок" in low or "отзывов" in low or "отзыва" in low:
+        return True
+    if re.fullmatch(r"[\d\s.,+-]+", low):
+        return True
+    return False
 
 
 def _extract_socials_and_messengers(links: list[str], text_blobs: list[str]) -> str:
@@ -61,7 +125,11 @@ def _extract_socials_and_messengers(links: list[str], text_blobs: list[str]) -> 
                 found.append(clean_link)
 
     joined = " ".join(text_blobs)
-    for match in re.findall(r"(?:https?://)?(?:t\.me|telegram\.me|vk\.com|vk\.ru|wa\.me)/[A-Za-z0-9_./\-]+", joined, flags=re.I):
+    for match in re.findall(
+        r"(?:https?://)?(?:t\.me|telegram\.me|vk\.com|vk\.ru|wa\.me)/[A-Za-z0-9_./\-]+",
+        joined,
+        flags=re.I,
+    ):
         full = match if match.startswith("http") else f"https://{match}"
         if full not in found:
             found.append(full)
@@ -103,7 +171,7 @@ def _walk_org_objects(data: Any) -> list[dict[str, Any]]:
         has_org_fields = any(
             k in data for k in ("address", "phones", "categories", "workingTime", "rating", "oid", "urls")
         )
-        if isinstance(name, str) and name.strip() and has_org_fields:
+        if isinstance(name, str) and not _is_junk_name(name) and has_org_fields:
             found.append(data)
         for v in data.values():
             found.extend(_walk_org_objects(v))
@@ -115,7 +183,7 @@ def _walk_org_objects(data: Any) -> list[dict[str, Any]]:
 
 def _parse_json_card(card: dict[str, Any], city: str) -> dict[str, str] | None:
     name = _clean_text(card.get("name") or card.get("title") or "")
-    if not name or len(name) < 2:
+    if _is_junk_name(name):
         return None
 
     addr_obj = card.get("addressDetails")
@@ -184,24 +252,37 @@ def _parse_html_fallback(html_text: str, city: str) -> list[dict[str, str]]:
         full_url = urljoin("https://yandex.ru", href.split("?")[0])
         if full_url in seen_urls:
             continue
-        seen_urls.add(full_url)
 
-        name = _clean_text(a_tag.get_text(" ", strip=True))
-        parent = a_tag.find_parent(["li", "div", "article"])
-        parent_text = _clean_text(parent.get_text(" ", strip=True)) if parent else name
+        raw_name = _clean_text(a_tag.get_text(" ", strip=True))
+        name = raw_name
 
-        if not name or len(name) < 2:
-            # Пробуем вытащить название из slug ссылки /maps/org/nazvanie/12345/
+        if _is_junk_name(name):
             m = re.search(r"/maps/org/([^/]+)/\d+", full_url)
             if m:
-                name = _clean_text(m.group(1).replace("_", " "))
+                slug_name = _clean_text(m.group(1).replace("_", " ").replace("-", " "))
+                if not _is_junk_name(slug_name):
+                    name = slug_name
+                else:
+                    name = ""
+            else:
+                name = ""
+
         if not name:
             continue
 
-        rating_m = re.search(r"\b([1-5]\.[0-9])\b", parent_text)
-        rating = rating_m.group(1) if rating_m else "—"
+        seen_urls.add(full_url)
 
-        reviews_m = re.search(r"(\d[\d\s]*)\s*(?:отзыв|отзыва|отзывов|оцен|оценок)", parent_text, flags=re.I)
+        parent = a_tag.find_parent(["li", "div", "article"])
+        parent_text = _clean_text(parent.get_text(" ", strip=True)) if parent else name
+
+        rating_m = re.search(r"(?:Рейтинг\s*)?\b([1-5][.,][0-9])\b", parent_text, flags=re.I)
+        rating = rating_m.group(1).replace(",", ".") if rating_m else "—"
+
+        reviews_m = re.search(
+            r"(\d[\d\s]*)\s*(?:отзыв|отзыва|отзывов|оцен|оценка|оценок)",
+            parent_text,
+            flags=re.I,
+        )
         reviews = _clean_text(reviews_m.group(1).replace(" ", "")) if reviews_m else "—"
 
         phones = _extract_phones(parent_text)
@@ -229,8 +310,9 @@ class YandexMapsParser:
     def __init__(self, proxy: str | None = PROXY_URL):
         self.proxy = proxy
 
-    async def fetch_city_query(self, session: aiohttp.ClientSession, query: str, city: str) -> list[dict[str, str]]:
-        search_text = f"{query} {city}".strip()
+    async def _fetch_single_search(
+        self, session: aiohttp.ClientSession, search_text: str, city: str
+    ) -> list[dict[str, str]]:
         url = f"https://yandex.ru/maps/?text={quote(search_text)}&lang=ru"
 
         try:
@@ -251,9 +333,8 @@ class YandexMapsParser:
         if "showcaptcha" in low_head or "вы не робот" in low_head or "captcha" in low_head:
             raise RuntimeError("CAPTCHA_DETECTED")
 
-        # 1. Ищем JSON-данные внутри скриптов/тегов страницы
         rows: list[dict[str, str]] = []
-        for m in re.finditer(r'\{[^{}]{80,}\}', body):
+        for m in re.finditer(r"\{[^{}]{80,}\}", body):
             chunk = m.group(0)
             if '"name"' not in chunk and '"title"' not in chunk:
                 continue
@@ -268,7 +349,6 @@ class YandexMapsParser:
             except Exception:
                 continue
 
-        # 2. Дополняем/подстраховываемся парсингом ссылок и блоков из HTML
         html_rows = _parse_html_fallback(body, city)
         for h_row in html_rows:
             exists = any(
@@ -279,6 +359,18 @@ class YandexMapsParser:
                 rows.append(h_row)
 
         return rows
+
+    async def fetch_city_query(self, session: aiohttp.ClientSession, query: str, city: str) -> list[dict[str, str]]:
+        base_search = f"{query} {city}".strip()
+        combined: list[dict[str, str]] = await self._fetch_single_search(session, base_search, city)
+
+        sub_parts = CITY_SUBQUERIES.get(city.strip().lower(), [])
+        for part in sub_parts:
+            await asyncio.sleep(random.uniform(MIN_DELAY, MAX_DELAY))
+            sub_rows = await self._fetch_single_search(session, f"{query} {city} {part}".strip(), city)
+            combined.extend(sub_rows)
+
+        return combined
 
     async def run_cities(
         self,
